@@ -1,9 +1,11 @@
 import argparse
 import os
+import sys
 from dotenv import load_dotenv
 from openai import OpenAI
 from prompts import system_prompt
 from call_function import available_functions, call_function
+from config import LOOP_ITERATION_LIMIT
 
 def generate_content(client, messages, is_verbose):
     response = client.chat.completions.create(
@@ -16,12 +18,19 @@ def generate_content(client, messages, is_verbose):
         raise RuntimeError('Failed request, try again.')
 
     message = response.choices[0].message
+
+    # Model needs to see latest message in next iteration, if needed
+    messages.append(message)
+
     if message.tool_calls:
         for tool_call in message.tool_calls:
             result = call_function(tool_call, verbose=is_verbose)
 
             if 'content' not in result:
                 raise Exception('No content from tool call')
+
+            # Model needs to see results of tool calls
+            messages.append(result)
 
             if is_verbose:
                 print(f"-> {result['content']}")
@@ -62,7 +71,18 @@ def main():
         {"role": "user", "content": args.prompt}
     ]
 
-    response = generate_content(client, messages, args.verbose)
+    is_successful = False
+    for _ in range(LOOP_ITERATION_LIMIT):
+        response = generate_content(client, messages, args.verbose)
+        is_still_going = response.choices[0].message.tool_calls
+        if not is_still_going:
+            is_successful = True
+            break
+
+    if not is_successful:
+        print("Agent reached the maximum # of iterations")
+        sys.exit(1)
+
     print_output(args.prompt, response, args.verbose)
 
 
