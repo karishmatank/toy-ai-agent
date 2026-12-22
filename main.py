@@ -2,15 +2,29 @@ import argparse
 import os
 from dotenv import load_dotenv
 from openai import OpenAI
+from prompts import system_prompt
+from call_function import available_functions, call_function
 
-def generate_content(client, messages):
+def generate_content(client, messages, is_verbose):
     response = client.chat.completions.create(
         model="openrouter/free",
         messages=messages,
+        tools=available_functions,
     )
 
     if not response.usage:
         raise RuntimeError('Failed request, try again.')
+
+    message = response.choices[0].message
+    if message.tool_calls:
+        for tool_call in message.tool_calls:
+            result = call_function(tool_call, verbose=is_verbose)
+
+            if 'content' not in result:
+                raise Exception('No content from tool call')
+
+            if is_verbose:
+                print(f"-> {result['content']}")
 
     return response
 
@@ -44,10 +58,11 @@ def main():
     )
 
     messages = [
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": args.prompt}
     ]
 
-    response = generate_content(client, messages)
+    response = generate_content(client, messages, args.verbose)
     print_output(args.prompt, response, args.verbose)
 
 
